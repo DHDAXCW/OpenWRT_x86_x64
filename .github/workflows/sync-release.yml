@@ -1,0 +1,64 @@
+name: Sync OpenWRT_x86_x64 upstream Release (max 20 latest)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 8 * * *"
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y gh jq curl
+
+      - name: Sync releases (only latest 20)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM: DHDAXCW/OpenWRT_x86_x64
+          TARGET: ${{ github.repository }}
+        run: |
+          set -e
+          gh release list -R "$UPSTREAM" --json tagName,name,isDraft,isPrerelease \
+          | jq -c '.[]' \
+          | head -n 20 \
+          | while read -r r; do
+            TAG=$(echo "$r" | jq -r '.tagName')
+            TITLE=$(echo "$r" | jq -r '.name')
+            DRAFT=$(echo "$r" | jq -r '.isDraft')
+            PRE=$(echo "$r" | jq -r '.isPrerelease')
+
+            if gh release view "$TAG" -R "$TARGET" >/dev/null 2>&1; then
+              echo "✅ $TAG exists, skip"
+              continue
+            fi
+            echo "👉 Processing $TAG"
+            DETAIL=$(gh release view "$TAG" -R "$UPSTREAM" --json body)
+            BODY=$(echo "$DETAIL" | jq -r '.body')
+
+            ARGS=("$TAG" --title "$TITLE" --notes "$BODY")
+            if [ "$DRAFT" = "true" ]; then
+              ARGS+=("--draft")
+            fi
+            if [ "$PRE" = "true" ]; then
+              ARGS+=("--prerelease")
+            fi
+
+            gh release create "${ARGS[@]}" -R "$TARGET"
+
+            gh release view "$TAG" -R "$UPSTREAM" --json assets | jq -c '.assets[]' | while read -r a; do
+              NAME=$(echo "$a" | jq -r '.name')
+              URL=$(echo "$a" | jq -r '.url')
+              if [ "$URL" = "null" ] || [ -z "$URL" ]; then
+                echo "⚠️ $NAME 无下载链接，跳过"
+                continue
+              fi
+              echo "📥 Download $NAME from $URL"
+              curl -L -H "Authorization: token $GH_TOKEN" --retry 3 -o "$NAME" "$URL"
+              gh release upload "$TAG" "$NAME" -R "$TARGET"
+              rm -f "$NAME"
+            done
+          done
