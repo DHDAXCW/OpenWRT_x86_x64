@@ -48,6 +48,32 @@ def fix(root):
         guard = (needle + '\t\t' + marker + '\n'
                  + '\t\tnext if $pkgname eq "mihomo-meta" && $depend eq "mihomo-alpha";\n')
         changes[metadata] = original[:start] + body.replace(needle, guard, 1) + original[end:]
+
+    # tuic-client 1.0.0 has no published Cargo.lock. The unpinned resolver
+    # currently selects Tokio/parking_lot releases that require Rust 1.95,
+    # while the 24.10 toolchain provides Rust 1.94.1.
+    tuic = root / 'feeds/packages/net/tuic-client/Makefile'
+    tuic_marker = '# OpenWRT_x86_x64: pin compatible Tokio dependencies'
+    if tuic.is_file():
+        original = tuic.read_text()
+        if tuic_marker not in original:
+            needle = '$(eval $(call RustBinPackage,tuic-client))\n'
+            if original.count(needle) != 1:
+                raise SystemExit('tuic-client Makefile changed; refusing an unverified edit')
+            prepare = (
+                'define Build/Prepare\n'
+                '\t$(call Build/Prepare/Default)\n'
+                '\tcd $(PKG_BUILD_DIR) && cargo generate-lockfile\n'
+                '\tcd $(PKG_BUILD_DIR) && cargo update -p tokio-util --precise 0.7.16\n'
+                '\tcd $(PKG_BUILD_DIR) && cargo update -p tokio --precise 1.47.1\n'
+                'endef\n\n'
+                + tuic_marker + '\n\n'
+            )
+            changes[tuic] = original.replace(
+                needle,
+                prepare + needle,
+                1,
+            )
     # Apply only after all expected source patterns are verified.
     for path, text in changes.items():
         path.write_text(text)
