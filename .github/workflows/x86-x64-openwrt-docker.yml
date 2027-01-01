@@ -1,5 +1,8 @@
 name: immortalwrt_x86_64_docker
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
 
@@ -29,12 +32,12 @@ jobs:
         remove-android: 'true'
         remove-haskell: 'true'
         remove-codeql: 'true'
-        
+
     - name: Check out the project branch
       uses: actions/checkout@main
       with:
           fetch-depth: 0
-          
+
     - name: Clean build caches
       run: |
         echo "Cleaning previous build artifacts and caches..."
@@ -45,27 +48,27 @@ jobs:
         sudo rm -rf /var/lib/apt/lists/* || true
         rm -rf ~/.cache/* || true
         echo "Cache cleanup complete."
-        
+
     - name: Initialize the compilation environment
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
         ( sudo -E apt-get -qq update
         sudo -E apt-get -qq install build-essential clang flex g++ gawk gcc-multilib gettext \
-        git libncurses5-dev libssl-dev python3-distutils rsync unzip zlib1g-dev swig libpython3-dev aria2 jq subversion qemu-utils ccache rename libelf-dev
+        git libncurses5-dev libssl-dev python3-distutils rsync unzip zlib1g-dev swig libpython3-dev aria2 jq subversion qemu-utils ccache rename libelf-dev upx
         sudo -E apt-get -qq purge azure-cli ghc* zulu* hhvm llvm* firefox powershell openjdk* dotnet* google* mysql* php* android* rename speedtest-cli
         sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc
         sudo -E apt-get -qq autoremove --purge
         sudo -E apt-get -qq clean ) &
         sudo timedatectl set-timezone "$TZ"
-        
+
     - name: Initialize Environment and Display System Info
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
         chmod +x $OPENWRT_NAME/*.sh
         $GITHUB_WORKSPACE/$OPENWRT_NAME/system-Information.sh
-        
+
     - name: Download firmware source code
       run: |
         git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
@@ -75,7 +78,7 @@ jobs:
       run: |
         ./scripts/feeds update -a
         ./scripts/feeds install -a
-        
+
     - name: Load feeds.conf.default
       run: |
         chmod +x $OPENWRT_NAME/*.sh
@@ -107,7 +110,35 @@ jobs:
         make download -j$(nproc)
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
-             
+
+    - name: Ensure required host tools exist
+      run: |
+        cd openwrt
+        mkdir -p staging_dir/host/bin
+        if command -v sed >/dev/null 2>&1; then
+          ln -sf "$(command -v sed)" staging_dir/host/bin/sed
+          ls -l staging_dir/host/bin/sed
+        else
+          echo "sed is not installed in runner"
+          exit 1
+        fi
+        if command -v upx >/dev/null 2>&1; then
+          ln -sf "$(command -v upx)" staging_dir/host/bin/upx
+          ls -l staging_dir/host/bin/upx
+        else
+          echo "upx is not installed in runner"
+          exit 1
+        fi
+
+    - name: Patch Samba for the current glibc
+      run: |
+        cd openwrt
+        if [ -d feeds/packages/net/samba4 ]; then
+          make package/feeds/packages/samba4/prepare V=s
+          find build_dir staging_dir -type f -path '*/lib/replace/replace.c' \
+            -exec sed -i 's/memset_explicit(dest, destsz, ch, count);/memset_explicit(dest, ch, count);/' {} +
+        fi
+
     - name: Compile the firmware
       id: compile
       run: |
@@ -116,6 +147,7 @@ jobs:
         make -j$(nproc) || make -j1 || make -j1 V=s
         echo "date1=$(date +'%Y.%m.%d')" >> $GITHUB_ENV
         echo "date2=$(date "+%Y年%m月%d日")" >> $GITHUB_ENV
+        echo "date3=$(date "+%Y年%m月%d日")" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Organize and Rename Files
@@ -129,7 +161,7 @@ jobs:
         done
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
-        
+
     - name: Upload the firmware to github
       uses: actions/upload-artifact@main
       if: steps.organize.outputs.status == 'success' && !cancelled()
@@ -145,9 +177,9 @@ jobs:
         touch release.txt
         echo "📥 固件下载" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
-        
+
     - name: Publish to release
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v3.0.3
       if: steps.tag.outputs.status == 'success' && !cancelled()
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
