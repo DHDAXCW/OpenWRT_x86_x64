@@ -97,6 +97,15 @@ jobs:
         make download -j$(nproc)
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
+
+    - name: Patch Samba for the current glibc
+      run: |
+        cd openwrt
+        if [ -d feeds/packages/net/samba4 ]; then
+          make package/feeds/packages/samba4/prepare V=s
+          find build_dir staging_dir -type f -path '*/lib/replace/replace.c' \
+            -exec sed -i 's/memset_explicit(dest, destsz, ch, count);/memset_explicit(dest, ch, count);/' {} +
+        fi
              
     - name: Compile the firmware
       id: compile
