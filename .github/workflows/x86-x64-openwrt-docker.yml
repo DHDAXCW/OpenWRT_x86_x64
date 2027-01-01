@@ -111,10 +111,17 @@ jobs:
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
-    - name: Ensure host upx exists for mihomo
+    - name: Ensure required host tools exist
       run: |
         cd openwrt
         mkdir -p staging_dir/host/bin
+        if command -v sed >/dev/null 2>&1; then
+          ln -sf "$(command -v sed)" staging_dir/host/bin/sed
+          ls -l staging_dir/host/bin/sed
+        else
+          echo "sed is not installed in runner"
+          exit 1
+        fi
         if command -v upx >/dev/null 2>&1; then
           ln -sf "$(command -v upx)" staging_dir/host/bin/upx
           ls -l staging_dir/host/bin/upx
